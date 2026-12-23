@@ -54,7 +54,7 @@ docker compose exec backend python create_user.py admin --admin
 
 - Устройства подключаются к `mqtt.skolhub.ru:8883` с TLS. Служба приёма сообщений на сервере использует адрес брокера из `MQTT_HOST` и порт из `MQTT_PORT`. Значения `MQTT_USERNAME` и `MQTT_PASSWORD` хранятся в настройках Coolify.
 - Брокер передаёт сообщения службе `worker`, которая сохраняет их в PostgreSQL. Журнал читает топики из настройки `MQTT_TOPIC` (по умолчанию `umka/+/+`). Повтор отправленного события не дублирует сортировку.
-- [GitHub Actions](../.github/workflows/web.yml) публикует сайт в Coolify при изменениях в `web/` на ветке `main`. Настройки запуска сервера находятся в [docker-compose.prod.yaml](docker-compose.prod.yaml).
+- Сборка и публикация в Coolify выполняются через GitHub Actions только в закрытом репозитории. Публичная копия не запускает деплой. Настройки запуска сервера находятся в [docker-compose.prod.yaml](docker-compose.prod.yaml).
 - В Coolify можно создать пользователя командой `python create_user.py admin --admin` в терминале контейнера `backend`.
 
 </details>
