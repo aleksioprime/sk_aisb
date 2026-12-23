@@ -190,7 +190,7 @@ function handleDevMenuKey(event) {
 function renderDevDebug(data) {
   if (!devDebugData || devDebugPanel.hidden) return;
   const detection = data.detection
-    ? `${data.detection.className} ${Math.round(data.detection.confidence * 100)}% · ${data.detection.area} пикс.`
+    ? `${data.detection.className} ${data.detection.multiple ? "несколько предметов" : data.detection.confidence === null ? "по фону" : Math.round(data.detection.confidence * 100) + "%"} · ${data.detection.area} пикс.`
     : "ничего";
   const platform = data.platform || {};
   devDebugData.textContent = [
@@ -519,20 +519,23 @@ function updateUI(data) {
     SORTING: "Сортирую предмет...",
     WAITING_FOR_REMOVAL: "Уберите предмет с площадки",
   };
+  const needsRemoval = data.controllerState === "WAITING_FOR_REMOVAL" && data.needsRemoval;
   const statusText =
     data.manualCapture ? "Ручной сбор датасета" :
     waitingForHand ? "Уберите руку с площадки" :
+    needsRemoval ? "Снимите предмет и положите снова" :
+    data.controllerState === "WAITING_FOR_REMOVAL" ? "Проверяю площадку…" :
     finishing ? "Завершаю сортировку…" :
       statuses[data.controllerState] || "Система запущена";
   if (systemStatus.textContent !== statusText) systemStatus.textContent = statusText;
-  statusIndicator.classList.toggle("waiting-for-hand", waitingForHand);
+  statusIndicator.classList.toggle("waiting-for-hand", Boolean(waitingForHand || needsRemoval));
   document.querySelectorAll(".btn[data-answer]").forEach((btn) => {
     btn.disabled = answerPending || Boolean(answer);
   });
 
   if (data.manualCapture) {
     showIdle(data);
-  } else if (waitingForHand) {
+  } else if (waitingForHand || needsRemoval) {
     showIdle(data);
     if (idleAnimationTimer) clearTimeout(idleAnimationTimer);
   } else if (finishing) {

@@ -43,7 +43,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--confidence", type=float, default=0.60)
     parser.add_argument("--stable-frames", type=int, default=5)
-    parser.add_argument("--clear-frames", type=int, default=10)
+    parser.add_argument("--clear-frames", type=int, default=AppConfig.clear_frames)
     parser.add_argument("--log-file", type=Path, help="Путь к ротируемому файлу журнала")
     parser.add_argument("--verbose", action="store_true")
     # Параметры этого устройства из umka.conf; аргументы командной строки важнее.

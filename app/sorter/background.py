@@ -8,6 +8,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from .models import Detection
+
 
 LOG = logging.getLogger(__name__)
 
@@ -37,6 +39,8 @@ class EmptyPlatformFilter:
     def __init__(self, directory: Path, threshold: float, legacy_path: Path | None = None):
         self.directory = directory
         self.threshold = threshold
+        self._mixed_path = directory / "mixed.enabled"
+        self.mixed_enabled = self._mixed_path.is_file()
         self._lock = threading.Lock()
         self._references: list[Reference] = []
         self._pending = 0
@@ -78,6 +82,19 @@ class EmptyPlatformFilter:
     def has_reference(self) -> bool:
         """Есть ли хотя бы один снимок для сравнения."""
         return bool(self._references)
+
+    def has_matching_reference(self, frame) -> bool:
+        return any(item.prepared.shape == frame.shape[:2] for item in self._references)
+
+    def set_mixed(self, enabled: bool) -> None:
+        """Хранить переключатель рядом со снимками, отдельно от самих PNG."""
+        if not isinstance(enabled, bool):
+            raise ValueError("Ожидается логическое значение enabled")
+        if enabled:
+            self._mixed_path.touch()
+        else:
+            self._mixed_path.unlink(missing_ok=True)
+        self.mixed_enabled = enabled
 
     def request_capture(self, count: int = 1) -> None:
         """Добавить в набор ``count`` следующих кадров цикла зрения."""
@@ -163,3 +180,38 @@ class EmptyPlatformFilter:
         """True, если рамка почти не отличается хотя бы от одного снимка пустой площадки."""
         value = self.difference(frame, box)
         return value is not None and value < self.threshold
+
+    def foreground_objects(self, frame, crop, min_area: int) -> list[Detection]:
+        """Найти локальные изменения относительно всех снимков в координатах обрезки."""
+        import cv2
+
+        left, top, right, bottom = crop
+        roi = (slice(top, bottom), slice(left, right))
+        if (right - left) * (bottom - top) < min_area:
+            return []
+        current = self._prepare(frame)[roi]
+        mask = None
+        for item in self._references:
+            if item.prepared.shape != frame.shape[:2]:
+                continue
+            # Оставляем только пиксели, отличающиеся от каждого варианта фона.
+            delta = cv2.absdiff(current, item.prepared[roi])
+            changed = cv2.compare(delta, 2 * self.threshold, cv2.CMP_GT)
+            mask = changed if mask is None else cv2.bitwise_and(mask, changed)
+            if cv2.countNonZero(mask) < min_area:
+                return []
+        if mask is None or cv2.countNonZero(mask) > mask.size * 0.45:
+            return []  # Нет эталона или изменилось освещение всей площадки.
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+        _, _, stats, _ = cv2.connectedComponentsWithStats(mask)
+        height, width = mask.shape
+        objects = []
+        for x, y, w, h, pixels in stats[1:].tolist():
+            if pixels < min_area:
+                continue
+            # Крупная область, входящая извне, может быть рукой.
+            if x == 0 or y == 0 or x + w == width or y + h == height:
+                return []
+            objects.append(Detection("non_recyclable", None, pixels, (x, y, x + w, y + h)))
+        return objects

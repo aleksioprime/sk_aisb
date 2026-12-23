@@ -40,7 +40,7 @@ class EventJournal:
             "class": request.class_name,
             "waste_type": request.waste_type,
             "section": request.section,
-            "confidence": round(request.confidence, 4),
+            "confidence": None if request.confidence is None else round(request.confidence, 4),
             "estimated_weight_kg": estimated_weight_kg,
         })
 

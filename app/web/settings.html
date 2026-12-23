@@ -509,6 +509,8 @@
         "пустую площадку без рук.");
       controls.classList.add("empty-card");
       controls.insertAdjacentHTML("beforeend", `
+        <label><input id="mixed-enabled" type="checkbox" disabled> Смешанные отходы</label>
+        <small>Отправлять в несортируемые отходы один неизвестный предмет или несколько предметов вместе.</small>
         <p class="hint" id="empty-live"></p>
         <div class="actions">
           <button class="primary" data-act="add">Добавить снимок</button>
@@ -517,6 +519,18 @@
         </div>
         <p class="hint" id="empty-count"></p>
         <div class="thumbs" id="empty-thumbs"></div>`);
+      empty.mixed = controls.querySelector("#mixed-enabled");
+      empty.mixed.addEventListener("change", async () => {
+        empty.mixed.disabled = true;
+        const enabled = empty.mixed.checked;
+        try {
+          showEmptyList(await api("/api/background/mixed", { enabled }));
+        } catch (error) {
+          empty.mixed.checked = !enabled;
+          empty.mixed.disabled = false;
+          showError(error);
+        }
+      });
       empty.live = controls.querySelector("#empty-live");
       empty.count = controls.querySelector("#empty-count");
       empty.thumbs = controls.querySelector("#empty-thumbs");
@@ -557,6 +571,8 @@
     }
 
     function showEmptyList(data) {
+      empty.mixed.checked = data.mixedEnabled;
+      empty.mixed.disabled = false;
       empty.count.textContent = data.items.length
         ? `Снимков в наборе: ${data.items.length} из ${data.max} (самые старые удаляются автоматически)`
         : "Снимков нет - фильтр пустой площадки выключен";
@@ -588,6 +604,11 @@
         const state = await api("/api/state");
         const p = state.platform || {};
         const d = state.detection;
+        if (p.mixedStatus || d?.confidence === null) {
+          empty.live.textContent = d?.multiple ? "Несколько предметов · смешанные отходы"
+            : p.mixedStatus || "По снимкам площадки обнаружен предмет без известного класса";
+          return;
+        }
         empty.live.textContent = p.difference === null || p.difference === undefined
           ? (d ? `Модель видит: ${CLASS_NAMES[d.className] || d.className}` : "Модель ничего не видит")
           : `Модель видит предмет · разница с ближайшим снимком ${p.difference} (порог ${p.threshold}) → ` +

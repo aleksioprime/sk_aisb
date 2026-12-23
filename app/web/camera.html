@@ -101,8 +101,10 @@
         seen.textContent = CLASS_NAMES[detection.className] || detection.className;
         seen.classList.remove("none");
         element("meter").style.width = `${Math.round(detection.confidence * 100)}%`;
-        element("seen-details").textContent =
-          `Уверенность ${Math.round(detection.confidence * 100)}% · площадь рамки ${detection.area} пикс.`;
+        element("seen-details").textContent = detection.multiple ? "Несколько предметов · смешанные отходы"
+          : detection.confidence === null
+          ? `По снимкам площадки · изменилось ${detection.area} пикс.`
+          : `Уверенность ${Math.round(detection.confidence * 100)}% · площадь рамки ${detection.area} пикс.`;
       } else {
         seen.textContent = "Ничего";
         seen.classList.add("none");

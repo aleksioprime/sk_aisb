@@ -120,7 +120,7 @@ for (const answer of ["yes", "no"]) {
     assert.ok(ui.get("idle-screen").classList.contains("active"));
     assert.equal(ui.get("system-status").textContent, "Завершаю сортировку…");
     await ui.poll(waste({ lastAnswer: answer, controllerState: "WAITING_FOR_REMOVAL" }));
-    assert.equal(ui.get("system-status").textContent, "Завершаю сортировку…");
+    assert.equal(ui.get("system-status").textContent, "Проверяю площадку…");
     await ui.poll({ state: "idle", controllerState: "IDLE", eventId: null, lastAnswer: null });
     assert.equal(ui.get("system-status").textContent, "Ожидание мусора...");
     await ui.poll(waste({ eventId: "second" }));
@@ -270,7 +270,7 @@ test("without confirmation the result hides itself after resultSeconds", async (
   ui.advance(1000);
   assert.ok(!ui.get("waste-screen").classList.contains("active"));
   assert.ok(ui.get("idle-screen").classList.contains("active"));
-  assert.equal(ui.get("system-status").textContent, "Завершаю сортировку…");
+  assert.equal(ui.get("system-status").textContent, "Проверяю площадку…");
   await ui.poll(waste({ display, eventId: "second" }));
   assert.ok(ui.get("waste-screen").classList.contains("active"));
   assert.equal(ui.requests.filter((request) => request.options?.method === "POST").length, 0);
@@ -341,4 +341,15 @@ test("cancelling the exit leaves the menu open and sends no stop request", async
   assert.equal(ui.requests.length, 1);
   assert.equal(ui.requests[0].options.method, "POST");
   assert.equal(ui.requests[0].url, "http://127.0.0.1:3001/exit?token=test-token");
+});
+
+test("a remaining item prompts removal even after feedback", async () => {
+  const ui = setup();
+  for (const lastAnswer of [null, "yes"]) {
+    await ui.poll(waste({ controllerState: "WAITING_FOR_REMOVAL", needsRemoval: true, lastAnswer }));
+    assert.ok(ui.get("idle-screen").classList.contains("active"));
+    assert.equal(ui.get("system-status").textContent, "Снимите предмет и положите снова");
+  }
+  await ui.poll({ state: "idle", controllerState: "CANDIDATE" });
+  assert.equal(ui.get("system-status").textContent, "Проверяю предмет...");
 });

@@ -29,6 +29,11 @@ class YoloDetectorTests(unittest.TestCase):
         self.assertEqual(detections.object_detection.class_name, "paper")
         self.assertEqual(detections.object_detection.class_id, 1)
 
+    def test_lower_confidence_objects_are_kept_for_mixed_mode(self):
+        result = self.detect([box(1, 80, 0.75), box(1, 90, 0.9), box(2, 60, 0.99)])
+        self.assertEqual(result.object_detection.confidence, 0.9)
+        self.assertEqual([item.confidence for item in result.additional], [0.75])
+
     def test_hand_alone_is_not_a_sortable_object(self):
         detections = self.detect([box(0, 80, 0.9), box(2, 80, 0.9)])
         self.assertTrue(detections.hand_present)

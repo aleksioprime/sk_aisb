@@ -39,7 +39,8 @@ class FramePreview:
                 continue
             x1, y1, x2, y2 = item.box
             cv2.rectangle(image, (left + x1, top + y1), (left + x2, top + y2), color, 2)
-            label = f"{item.class_name} {item.confidence:.2f}{suffix}"
+            label = ("mixed (multiple)" if item.multiple else "mixed (background)" if item.is_mixed
+                     else f"{item.class_name} {item.confidence:.2f}{suffix}")
             cv2.putText(image, label, (left + x1, max(15, top + y1 - 6)),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
         ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, self.quality])

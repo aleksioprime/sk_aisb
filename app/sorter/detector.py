@@ -23,6 +23,7 @@ class YoloDetector:
         self.model = YOLO(str(config.model_path))
         model_names = self.model.names.values() if isinstance(self.model.names, dict) else self.model.names
         normalized = {config.normalize_class(str(name)) for name in model_names}
+        self.supports_hand = "hand" in normalized
         useful = normalized - set(config.ignored_classes)
         LOG.info("Классы модели: %s", sorted(normalized))
         if not useful:
@@ -69,5 +70,9 @@ class YoloDetector:
                 box=(x1, y1, x2, y2),
                 class_id=class_id,
             ))
-        best = max(candidates, key=lambda item: (item.confidence, item.area), default=None)
-        return FrameDetections(object_detection=best, hand_present=hand_present)
+        candidates.sort(key=lambda item: (item.confidence, item.area), reverse=True)
+        return FrameDetections(
+            object_detection=candidates[0] if candidates else None,
+            hand_present=hand_present,
+            additional=tuple(candidates[1:]),
+        )

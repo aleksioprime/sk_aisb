@@ -66,7 +66,11 @@ footer #status.dirty { color: #fde68a; }
 select { width: 100%; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line);
          background: #0f4f4b; color: var(--text); font: inherit; font-size: 14px; }
 .control-list .row { margin-bottom: 3px; }
-.empty-card { display: flex; flex-direction: column; min-height: 0; }
+.empty-card { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+.empty-card label { display: flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
+#mixed-enabled { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+.empty-card small { color: var(--muted); margin-bottom: 8px; }
+.empty-card .thumbs:not(:empty) { min-height: 110px; }
 .thumbs { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 8px;
           grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); align-content: start; }
 .thumbs figure { margin: 0; }

@@ -15,6 +15,7 @@ from .crop import CropArea
 from .dataset import DatasetCollector
 from .controller import SortingController
 from .model_menu import ModelMenu
+from .models import mixed_group, separate_objects
 from .manual_capture import usb_volumes
 from .display_settings import DisplaySettings
 from .event_journal import EventJournal
@@ -55,6 +56,7 @@ class UmkaApplication:
         self.camera = None
         self.mode_lock = threading.Lock()
         self.manual = False
+        self.last_sorted = None
         self.preview = FramePreview()
         self.crop = CropArea(config)
         self.camera_controls = CameraControls(config.camera_controls_path)
@@ -79,6 +81,7 @@ class UmkaApplication:
             {
                 ("GET", "/api/background"): self._list_background,
                 ("POST", "/api/background"): self._capture_background,
+                ("POST", "/api/background/mixed"): self._set_mixed,
                 ("POST", "/api/background/delete"): self._delete_background,
                 ("POST", "/api/background/clear"): self._clear_background,
                 ("GET", "/api/background/thumbnail"): lambda query: (
@@ -189,10 +192,17 @@ class UmkaApplication:
     def _list_background(self, _body: dict):
         """Вернуть набор снимков пустой площадки."""
         return 200, {
+            "mixedEnabled": self.platform.mixed_enabled,
             "items": self.platform.items(),
             "max": self.platform.MAX_REFERENCES,
             "threshold": self.platform.threshold,
         }
+
+    def _set_mixed(self, body: dict):
+        with self.mode_lock:
+            self.platform.set_mixed(body.get("enabled"))
+            self.controller.discard_candidate()
+            return self._list_background(body)
 
     def _capture_background(self, body: dict):
         """Добавить следующий кадр в набор; replace=true сначала очищает набор."""
@@ -384,6 +394,7 @@ class UmkaApplication:
             if self.stop_event.is_set():
                 break
             if frame is None:
+                self.controller.discard_candidate()
                 message = self.camera.error or "Таймаут ожидания кадра"
                 self.state.update_component("camera", ok=False, message=message)
                 continue
@@ -391,7 +402,27 @@ class UmkaApplication:
             with self.mode_lock:
                 self._process_frame(frame)
 
+    def _item_changed(self, cropped, detection) -> bool:
+        """Проверить, сменился ли предмет без промежуточного кадра пустой площадки."""
+        if self.last_sorted is None or detection is None:
+            return False
+        previous, old_box = self.last_sorted
+        if cropped.shape != previous.shape:
+            return False
+        import cv2
+
+        # Смотрим и на прежнее, и на новое место. Одной новой рамки рядом
+        # с оставшимся предметом или смены класса для разблокировки мало.
+        for x, y, r, b in (old_box, detection.box):
+            before = cv2.resize(previous[y:b, x:r], (24, 24), interpolation=cv2.INTER_AREA)
+            after = cv2.resize(cropped[y:b, x:r], (24, 24), interpolation=cv2.INTER_AREA)
+            delta = cv2.absdiff(before, after).max(axis=2)
+            if (delta > 40).mean() < 0.30:
+                return False
+        return True
+
     def _process_frame(self, frame):
+        was_sorting = self.controller.state == self.controller.SORTING
         cropped, area = self.crop.apply(frame)
         self.platform.capture_if_requested(frame)
         if self.manual:
@@ -399,21 +430,47 @@ class UmkaApplication:
             self.state.show_detection(None)
             return
         detections = self.models.detector.detect(cropped)
-        detection = detections.object_detection
-        rejected = None
-        difference = None
+        mixed = self.platform.mixed_enabled and self.models.detector.supports_hand
+        candidates = [detections.object_detection] if detections.object_detection else []
+        if mixed and not detections.hand_present:
+            candidates.extend(detections.additional)
+        accepted = []
+        rejected = difference = box = None
+        left, top = area[:2]
+        for item in candidates:
+            # Все рамки модели заданы в обрезанном кадре, эталон - в полном.
+            x1, y1, x2, y2 = item.box
+            full_box = (left + x1, top + y1, left + x2, top + y2)
+            delta = self.platform.difference(frame, full_box)
+            if delta is not None and delta < self.platform.threshold:
+                if rejected is None:
+                    rejected, difference = item, delta
+                continue
+            if not accepted:
+                box, difference = full_box, delta
+            accepted.append(item)
+
+        mixed_status = None
+        if self.platform.mixed_enabled and not mixed:
+            mixed_status = "Для смешанных отходов нужна модель с классом hand"
+        if mixed and not detections.hand_present:
+            accepted = separate_objects(accepted)
+            if len(accepted) < 2:
+                if self.platform.has_matching_reference(frame):
+                    foreground = self.platform.foreground_objects(frame, area, self.config.min_box_area)
+                    accepted = separate_objects(accepted + foreground)
+                else:
+                    mixed_status = "Для поиска неизвестных предметов снимите пустую площадку"
+        detection = accepted[0] if accepted else None
+        if len(accepted) > 1:
+            detection = mixed_group(accepted)
         if detection is not None:
-            # Рамка YOLO задана в обрезанном кадре, эталон - в полном.
-            x1, y1, x2, y2 = detection.box
-            left, top = area[:2]
-            box = (left + x1, top + y1, left + x2, top + y2)
-            difference = self.platform.difference(frame, box)
-            if difference is not None and difference < self.platform.threshold:
-                # Рамка совпадает с пустой площадкой: блик или дно, не предмет.
-                rejected, detection = detection, None
-                self._save_dataset(self.dataset.record_background, frame,
-                                   rejected.class_name, rejected.confidence)
+            rejected = None
+        if rejected is not None and detection is None:
+            self._save_dataset(self.dataset.record_background, frame,
+                               rejected.class_name, rejected.confidence)
         self.state.update(platform={
+            "mixedStatus": mixed_status,
             "reference": self.platform.has_reference,
             "references": self.platform.count,
             "difference": None if difference is None else round(difference, 1),
@@ -423,20 +480,25 @@ class UmkaApplication:
         self.preview.publish(frame, area, detection, rejected)
         self.state.show_detection(detection)
         if self.maintenance:
+            self.controller.discard_candidate()
             # Моторами управляет страница настроек: решения не принимаются.
             return
+        # Кадр, снятый во время движения, не подтверждает освобождение площадки.
+        if was_sorting and self.controller.state != self.controller.SORTING:
+            return
         previous_state = self.controller.state
-        request = self.controller.observe(detection, hand_present=detections.hand_present)
+        waiting = previous_state == self.controller.WAITING_FOR_REMOVAL
+        request = self.controller.observe(
+            detection, hand_present=detections.hand_present,
+            replacement=waiting and not detections.hand_present and self._item_changed(cropped, detection),
+        )
         self.state.update(
             controllerState=self.controller.state,
             waitingForHand=self.controller.waiting_for_hand,
+            needsRemoval=self.controller.unchanged_count >= 3,
         )
-        if (
-            previous_state == self.controller.WAITING_FOR_REMOVAL
-            and self.controller.state == self.controller.IDLE
-        ):
-            # UI очищается только после подтверждённого освобождения
-            # площадки, а не сразу после завершения движения.
+        if waiting and self.controller.state != self.controller.WAITING_FOR_REMOVAL:
+            self.last_sorted = None
             self.state.update(
                 state="idle",
                 type=None,
@@ -444,19 +506,20 @@ class UmkaApplication:
                 section=None,
                 eventId=None,
                 lastAnswer=None,
-                lastAction="Площадка свободна, система готова",
+                lastAction="Проверяю новый предмет" if detection else "Площадка свободна, система готова",
             )
         if request:
+            self.last_sorted = (cropped.copy(), detection.box)
             # Веб-состояние публикуется до помещения команды в очередь,
             # поэтому пользователь сразу видит выбранный тип и секцию.
             event_id = self.state.begin_sort(request)
             LOG.info(
-                "Решение: %s (%.2f) → %s",
+                "Решение: %s (%s) → %s",
                 request.class_name,
-                request.confidence,
+                "смешанные" if request.confidence is None else f"{request.confidence:.2f}",
                 request.section,
             )
-            if detection is not None:
+            if detection is not None and not detection.is_mixed:
                 self._save_dataset(self.dataset.record_decision, event_id, frame, box,
                                    self.models.label_ids[detection.class_id], detection.class_name, detection.confidence)
             self.sort_queue.put((request, event_id))

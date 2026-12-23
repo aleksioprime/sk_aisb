@@ -51,8 +51,9 @@ class StateStore:
         """Опубликовать компактное описание текущей детекции для страницы."""
         value = None if detection is None else {
             "className": detection.class_name,
-            "confidence": round(detection.confidence, 3),
+            "confidence": None if detection.confidence is None else round(detection.confidence, 3),
             "area": detection.area,
+            "multiple": detection.multiple,
         }
         self.update(detection=value)
 
