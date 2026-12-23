@@ -45,6 +45,11 @@
           <div class="meter"><div id="meter"></div></div>
           <p class="hint" id="seen-details"></p>
         </div>
+        <div class="card" id="comparison" hidden>
+          <h2 id="comparison-title">Сравнение</h2>
+          <div id="detector-result"></div><div id="classifier-result"></div>
+          <p class="hint" id="differences"></p>
+        </div>
         <div class="card">
           <h2>Состояние</h2>
           <div class="state" id="state">-</div>
@@ -73,6 +78,7 @@
     <div id="status">Подключение…</div>
   </footer>
 
+  <script src="/labels.js"></script>
   <script>
     const CLASS_NAMES = {
       paper: "Бумага", plastic: "Пластик", organic: "Органика", non_recyclable: "Несортируемые отходы",
@@ -95,6 +101,15 @@
     });
 
     function render(state) {
+      const r = state.recognition;
+      element("comparison").hidden = !r || r.mode === "detector" || !!state.manualCapture;
+      if (!element("comparison").hidden) {
+        element("comparison-title").textContent = r.mode === "compare" ? "Сортирует детектор" : "Сортирует классификатор";
+        element("detector-result").textContent = modelResult("Детектор", r.detector, r.detectorConfidence, r.detectorMs);
+        element("classifier-result").textContent = r.error || modelResult("Классификатор", r.classifier, r.confidence, r.classifierMs);
+        element("differences").textContent = state.platform?.mixedStatus || (r.compared ?
+          "Расхождения по кадрам · " + r.disagreements + " из " + r.compared : "");
+      }
       const detection = state.detection;
       const seen = element("seen");
       if (detection) {

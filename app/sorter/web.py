@@ -144,7 +144,7 @@ class WebServer:
                     self.send_response(status)
                     self.send_header("Content-Type", "image/jpeg")
                     self.send_header("Content-Length", str(len(payload)))
-                    self.send_header("Cache-Control", "max-age=3600")
+                    self.send_header("Cache-Control", "no-store" if path == "/api/review/image" else "max-age=3600")
                     self.end_headers()
                     self.wfile.write(payload)
                     return

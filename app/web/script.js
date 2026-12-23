@@ -522,6 +522,7 @@ function updateUI(data) {
   const needsRemoval = data.controllerState === "WAITING_FOR_REMOVAL" && data.needsRemoval;
   const statusText =
     data.manualCapture ? "Ручной сбор датасета" :
+    data.recognition?.paused ? "Проверьте настройки классификатора" :
     waitingForHand ? "Уберите руку с площадки" :
     needsRemoval ? "Снимите предмет и положите снова" :
     data.controllerState === "WAITING_FOR_REMOVAL" ? "Проверяю площадку…" :

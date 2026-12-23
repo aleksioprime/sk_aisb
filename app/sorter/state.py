@@ -57,9 +57,9 @@ class StateStore:
         }
         self.update(detection=value)
 
-    def begin_sort(self, request) -> str:
+    def begin_sort(self, request, event_id=None) -> str:
         """Создать уникальное событие сортировки и показать его в UI."""
-        event_id = uuid.uuid4().hex
+        event_id = event_id or uuid.uuid4().hex
         names = {
             "paper": "Бумага",
             "plastic_aluminum": "Пластик/алюминий",

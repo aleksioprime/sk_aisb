@@ -23,15 +23,50 @@ function options(select, items) {
   select.replaceChildren(...items.map(item => new Option(item.name, item.id)));
 }
 
+for (const id of ["demo", "review"]) el(id).href += location.search;
+addLabels(el("cls-category"));
+const percent = () => { el("percent").textContent = el("threshold").value + "%"; };
+el("threshold").oninput = percent;
+let active;
+function renderMode() {
+  const mode = el("mode").value;
+  const missing = mode !== "detector" && !el("classifier").value;
+  el("cls-options").hidden = mode === "detector";
+  el("apply").disabled = missing;
+  el("mode-hint").textContent = missing ? "Добавьте файл .pt в ~/app/data/classifiers/ и откройте меню снова." : {
+    detector: "Сортировка по рамкам детектора.",
+    compare: "Сортирует детектор. Откройте демонстрацию, чтобы сравнить ответы на одном кадре.",
+    classifier: "Материал выбирает классификатор. Для проверки руки работает детектор. Нужен снимок пустой площадки.",
+  }[mode];
+}
+el("mode").onchange = renderMode;
 function showModel(data) {
+  active = data;
   options(el("model"), data.models);
   el("model").value = data.active || "";
-  el("model-status").textContent = data.active ? `Активна: ${el("model").selectedOptions[0]?.text}` : "Модель загружается";
+  el("mode").value = data.mode;
+  el("classifier").replaceChildren(...data.classifiers.map(name => new Option(name, name)));
+  if (data.classifier && data.classifiers.includes(data.classifier)) el("classifier").value = data.classifier;
+  el("threshold").value = Math.round(data.threshold * 100);
+  percent();
+  renderMode();
+  el("model-status").textContent = data.warning || (data.active ?
+    "Активный режим · " + el("mode").selectedOptions[0].text + " · " +
+    [el("model").selectedOptions[0]?.text, data.mode !== "detector" && data.classifier].filter(Boolean).join(" / ")
+    : "Модель загружается");
 }
+
+el("format").onchange = () => {
+  const cls = el("format").value === "cls";
+  el("detector-inputs").hidden = cls;
+  el("classifier-inputs").hidden = !cls;
+  el("capture").disabled = !cls && !el("destination").value;
+};
 
 function showMode(active) {
   el("start").hidden = active;
   el("capture-controls").hidden = !active;
+  el("review").hidden = active;
   if (active) el("view").src = "/api/camera.mjpg";
   else el("view").removeAttribute("src");
 }
@@ -43,7 +78,7 @@ async function destinations() {
   options(select, data.destinations);
   if (previous) select.value = previous;
   if (!select.value) el("photo-status").textContent = "Выберите доступный носитель";
-  el("capture").disabled = !select.value;
+  el("format").onchange();
   return data;
 }
 
@@ -57,14 +92,21 @@ function action(id, status, callback) {
   };
 }
 
-action("apply", "model-status", async () => {
+async function applyModel(rollback) {
   el("model-status").textContent = "Загрузка модели…";
-  try { showModel(await request("/api/models", {id: el("model").value})); }
+  try {
+    showModel(await request("/api/models", {
+      id: rollback ? active.active : el("model").value, mode: rollback ? "detector" : el("mode").value,
+      classifier: el("classifier").value || null, threshold: Number(el("threshold").value) / 100,
+    }));
+  }
   catch (error) {
     showModel(await request("/api/models"));
     el("model-status").textContent += `. Ошибка: ${error.message}`;
   }
-});
+}
+action("apply", "model-status", () => applyModel(false));
+action("rollback", "model-status", () => applyModel(true));
 action("start", "photo-status", async () => {
   const data = await request("/api/capture/mode", {active: true});
   showMode(data.active);
@@ -77,6 +119,12 @@ action("finish", captureVisible ? "photo-status" : "model-status", async () => {
 action("refresh", "photo-status", destinations);
 el("destination").onchange = () => { el("capture").disabled = !el("destination").value; };
 action("capture", "photo-status", async () => {
+  if (el("format").value === "cls") {
+    const saved = await request("/api/capture", {classification: true, category: el("cls-category").value,
+      series: el("series").value});
+    el("photo-status").textContent = "На проверке · " + saved.filename;
+    return;
+  }
   const result = await request("/api/capture", {
     category: el("category").value, destination: el("destination").value,
   });

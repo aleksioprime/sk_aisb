@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ru" translate="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Снимки и дообучение · УМКА</title>
+  <link rel="stylesheet" href="/service.css">
+</head>
+<body class="review">
+  <header>
+    <h1>Снимки и дообучение</h1>
+    <nav class="tabs"><button class="active" id="photos">Проверка</button><button id="training">Дообучение</button></nav>
+    <a class="nav" href="/menu.html#dataset" id="manual">Ручной сбор</a>
+    <a class="nav" href="/" id="home">Главный экран</a>
+  </header>
+  <main>
+    <div class="actions">
+      <label class="collect"><input type="checkbox" id="enabled" disabled> Сохранять кадр каждого сброса</label>
+      <span class="hint" id="storage"></span>
+    </div>
+    <p class="hint">Сохраняется площадка до движения моторов. Ответ посетителя прикрепляется к снимку. Для обучения подтвердите класс вручную.</p>
+    <p id="status" role="status"></p>
+    <section id="queue">
+      <div class="actions">
+        <select id="filter" aria-label="Фильтр снимков">
+          <option value="pending">Ожидают проверки</option><option value="no">Ответ «Нет»</option>
+          <option value="yes">Ответ «Да»</option><option value="unanswered">Без ответа</option>
+          <option value="different">Расхождения моделей</option><option value="manual">Ручной сбор</option>
+          <option value="reviewed">Для обучения</option><option value="skip">Исключённые</option><option value="all">Все снимки</option>
+        </select>
+        <button id="refresh">Обновить</button>
+        <span id="count"></span>
+        <button id="prev" aria-label="Предыдущая страница">←</button><button id="next" aria-label="Следующая страница">→</button>
+      </div>
+      <div id="grid"></div>
+    </section>
+    <section id="jobs" hidden>
+      <h2>Проверенные снимки</h2>
+      <div class="dataset-groups" id="counts"></div>
+      <p>Укажите одну серию для всех ракурсов одного предмета. Для обучения нужны минимум три разные серии каждого класса. Снимок без названия серии считается отдельным примером.</p>
+      <button class="primary" id="enqueue">Создать задание из проверенных снимков</button>
+      <p>Скачайте архив на компьютер с проектом и запустите из папки app</p>
+      <code>python tools/train_classifier.py путь/к/архиву.zip --model yolo11n-cls.pt</code>
+      <p class="hint">Для дообучения укажите свои веса .pt. Плата продолжает сортировку. Задание сохраняет принятые метки на момент создания.</p>
+      <div id="archives"></div>
+    </section>
+  </main>
+  <dialog><button id="close">Закрыть</button><img id="large" alt="Увеличенный снимок площадки"></dialog>
+  <template id="photo">
+    <article class="card">
+      <button class="zoom" aria-label="Открыть снимок"><img loading="lazy" alt="Площадка"></button>
+      <small></small><h2></h2><p class="hint"></p>
+      <select aria-label="Правильный класс"></select>
+      <input maxlength="80" aria-label="Серия" placeholder="Серия одного предмета">
+      <div class="actions"><button class="primary">Подтвердить</button><button class="skip">Исключить</button></div>
+    </article>
+  </template>
+  <script src="/labels.js"></script>
+  <script src="/review.js"></script>
+</body>
+</html>

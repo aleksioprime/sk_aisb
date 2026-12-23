@@ -6,6 +6,7 @@ import logging
 import queue
 import threading
 import time
+import uuid
 
 from . import calibration, launch_config
 from .background import EmptyPlatformFilter
@@ -22,6 +23,7 @@ from .event_journal import EventJournal
 from .hardware import create_hardware
 from .local_stop import LocalStop
 from .preview import FramePreview
+from .review import ReviewStore
 from .screen import ScreenManager
 from .state import StateStore
 from .statistics import StatisticsStore
@@ -63,6 +65,9 @@ class UmkaApplication:
         self.display = DisplaySettings(config.display_path)
         self.dataset = DatasetCollector(config.dataset_dir, config.dataset_settings_path)
         self.models = ModelMenu(config, self.dataset)
+        self.review = ReviewStore(config.dataset_settings_path.with_name("classification.sqlite"))
+        self.compared = self.disagreements = 0
+        self.classifier_error = False
         self.screen = ScreenManager(config.screen_path)
         self.telemetry = Telemetry(launch_config.load(), self.state, config.events_path,
                                    config.telemetry_cursor_path)
@@ -105,6 +110,13 @@ class UmkaApplication:
                 ("POST", "/api/dataset"): lambda body: (200, self.dataset.save_settings(body)),
                 ("POST", "/api/dataset/clear"): lambda _body: (200, self.dataset.clear()),
                 ("GET", "/api/dataset/export"): lambda _body: (200, self.dataset.export()),
+                ("GET", "/api/review"): lambda q: (200, self.review.page(q)),
+                ("POST", "/api/review/config"): lambda b: (200, self.review.configure(b["enabled"])),
+                ("GET", "/api/review/image"): lambda q: (200, self.review.image(q["id"])),
+                ("POST", "/api/review"): lambda b: (200, self.review.review(
+                    b["id"], b["label"], b.get("series", ""))),
+                ("POST", "/api/review/jobs"): lambda _: (201, self.review.enqueue()),
+                ("GET", "/api/review/export"): lambda q: (200, self.review.package(q["id"])),
                 ("GET", "/api/models"): lambda _: (200, self.models.snapshot()),
                 ("POST", "/api/models"): self._select_model,
                 ("GET", "/api/capture"): self._capture_options,
@@ -125,7 +137,13 @@ class UmkaApplication:
         with self.mode_lock:
             if self.models.active is None:
                 return 503, {"error": "Модель загружается"}
-            self.models.select(body["id"])
+            if self.controller.state == self.controller.SORTING:
+                return 409, {"error": "Дождитесь возврата механизма"}
+            mode = body.get("mode", "detector")
+            if mode == "classifier" and not self.platform.has_reference:
+                raise ValueError("Сначала снимите пустую площадку")
+            self.models.select(body["id"], mode, body.get("classifier"), body.get("threshold", 0.75))
+            self.compared = self.disagreements = 0
             self.controller.discard_candidate()
             self.state.update_component("model", ok=True, message=self.models.detector.config.model_path.name)
             return 200, self.models.snapshot()
@@ -150,19 +168,23 @@ class UmkaApplication:
 
     def _take_photo(self, body):
         category = body.get("category", "unlabelled")
-        if category not in (*self.config.class_to_section, "background", "unlabelled"):
+        if not body.get("classification") and category not in (*self.config.class_to_section, "background", "unlabelled"):
             raise ValueError("Неизвестная категория снимка")
         with self.mode_lock:
             if not self.manual:
                 return 409, {"error": "Включите ручной сбор"}
             frame = self.camera.fresh_frame()
+            if body.get("classification"):
+                cropped, _ = self.crop.apply(frame)
+                key = self.review.add(cropped, category, {}, series=body.get("series", ""))
+                return 201, {"filename": key + ".jpg"}
             name = self.dataset.record_manual(frame, body["destination"], category)
             return 201, {"filename": name}
 
     def feedback(self, answer: str, event_id: str | None) -> bool:
         """Атомарно принять один ответ для текущего события сортировки."""
         current_event_id = self.state.snapshot()["eventId"]
-        if not self.state.accept_feedback(answer, event_id):
+        if not current_event_id or not self.state.accept_feedback(answer, event_id or current_event_id):
             return False
         try:
             stats = self.stats.record_feedback(answer)
@@ -179,6 +201,7 @@ class UmkaApplication:
             self.dataset.record_feedback(current_event_id, answer)
         except OSError:
             LOG.exception("Кадр датасета не перенесён")
+        self._save_review(self.review.feedback, current_event_id, answer)
         LOG.info("Обратная связь: %s для события %s", answer, current_event_id)
         return True
 
@@ -429,7 +452,12 @@ class UmkaApplication:
             self.preview.publish(frame, area, None)
             self.state.show_detection(None)
             return
+        started = time.perf_counter()
         detections = self.models.detector.detect(cropped)
+        elapsed = round(1000 * (time.perf_counter() - started), 1)
+        mode = self.models.mode
+        hand_present = detections.hand_present
+        foreground = None
         mixed = self.platform.mixed_enabled and self.models.detector.supports_hand
         candidates = [detections.object_detection] if detections.object_detection else []
         if mixed and not detections.hand_present:
@@ -466,10 +494,44 @@ class UmkaApplication:
             detection = mixed_group(accepted)
         if detection is not None:
             rejected = None
-        if rejected is not None and detection is None:
+        if rejected is not None and detection is None and mode != "classifier":
             self._save_dataset(self.dataset.record_background, frame,
                                rejected.class_name, rejected.confidence)
-        self.state.update(platform={
+        detector_label = "hand" if hand_present else self._label(detection)
+        info = {"mode": mode, "detector": detector_label, "detectorMs": elapsed,
+                "detectorId": self.models.active, "classifierId": self.models.classifier_id,
+                "detectorConfidence": detection.confidence if detection else None}
+        if mode != "detector":
+            try:
+                started = time.perf_counter()
+                prediction = self.models.classifier.predict(cropped)
+                self.classifier_error = False
+                info.update(classifier=prediction.label, confidence=round(prediction.confidence, 4),
+                            classifierMs=round(1000 * (time.perf_counter() - started), 1),
+                            different=prediction.label != detector_label)
+                if mode == "classifier":
+                    hand_present = hand_present or prediction.hand
+                    if not self.platform.has_matching_reference(frame):
+                        mixed_status = "Классификация приостановлена. Снимите пустую площадку"
+                    if foreground is None and not hand_present and not mixed_status:
+                        foreground = self.platform.foreground_objects(frame, area, self.config.min_box_area)
+                    detection = None if hand_present else prediction.decision(
+                        foreground or [], self.models.threshold, mixed)
+                    rejected = None
+                elif not was_sorting:
+                    self.compared += 1
+                    self.disagreements += int(info["different"])
+                    info.update(compared=self.compared, disagreements=self.disagreements)
+            except Exception:
+                # Ошибка эксперимента не останавливает рабочий детектор в режиме сравнения.
+                if not self.classifier_error:
+                    LOG.exception("Ошибка классификатора")
+                self.classifier_error = True
+                info["error"] = "Ошибка классификатора. Проверьте модель"
+                if mode == "classifier":
+                    detection = None
+        info["paused"] = (mixed_status or info.get("error")) if mode == "classifier" else None
+        self.state.update(recognition=info, platform={
             "mixedStatus": mixed_status,
             "reference": self.platform.has_reference,
             "references": self.platform.count,
@@ -479,7 +541,7 @@ class UmkaApplication:
         })
         self.preview.publish(frame, area, detection, rejected)
         self.state.show_detection(detection)
-        if self.maintenance:
+        if self.maintenance or info["paused"]:
             self.controller.discard_candidate()
             # Моторами управляет страница настроек: решения не принимаются.
             return
@@ -489,8 +551,8 @@ class UmkaApplication:
         previous_state = self.controller.state
         waiting = previous_state == self.controller.WAITING_FOR_REMOVAL
         request = self.controller.observe(
-            detection, hand_present=detections.hand_present,
-            replacement=waiting and not detections.hand_present and self._item_changed(cropped, detection),
+            detection, hand_present=hand_present,
+            replacement=waiting and not hand_present and self._item_changed(cropped, detection),
         )
         self.state.update(
             controllerState=self.controller.state,
@@ -512,17 +574,36 @@ class UmkaApplication:
             self.last_sorted = (cropped.copy(), detection.box)
             # Веб-состояние публикуется до помещения команды в очередь,
             # поэтому пользователь сразу видит выбранный тип и секцию.
-            event_id = self.state.begin_sort(request)
+            event_id = uuid.uuid4().hex
+            # Сохраняем исходную область без рамок до публикации вопроса и движения.
+            if self.review.enabled:
+                self._save_review(self.review.add, cropped, self._label(detection), info, event_id)
             LOG.info(
                 "Решение: %s (%s) → %s",
                 request.class_name,
                 "смешанные" if request.confidence is None else f"{request.confidence:.2f}",
                 request.section,
             )
-            if detection is not None and not detection.is_mixed:
+            if mode != "classifier" and detection is not None and not detection.is_mixed:
                 self._save_dataset(self.dataset.record_decision, event_id, frame, box,
                                    self.models.label_ids[detection.class_id], detection.class_name, detection.confidence)
+            self.state.begin_sort(request, event_id)
             self.sort_queue.put((request, event_id))
+
+    @staticmethod
+    def _label(detection):
+        if not detection:
+            return "empty"
+        if detection.multiple:
+            return "multiple"
+        return "other" if detection.class_name == "non_recyclable" else detection.class_name
+
+    def _save_review(self, operation, *args):
+        try:
+            operation(*args)
+        except Exception as exc:
+            self.review.error = str(exc)
+            LOG.exception("Не удалось обновить набор для классификации")
 
     def _save_dataset(self, method, *args) -> None:
         """Сохранить кадр датасета; ошибка диска не должна останавливать сортировку."""
