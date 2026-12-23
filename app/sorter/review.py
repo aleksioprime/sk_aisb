@@ -62,6 +62,23 @@ class ReviewStore:
         finally:
             conn.close()
 
+    def next_item(self):
+        """Выдать общий для всех категорий номер, в том числе после перезапуска."""
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE INDEX IF NOT EXISTS photos_series ON photos(series)")
+            db.execute("CREATE TABLE IF NOT EXISTS capture_counter (id INTEGER PRIMARY KEY, number INTEGER)")
+            db.execute("INSERT OR IGNORE INTO capture_counter VALUES (1, 0)")
+            number = db.execute("SELECT number FROM capture_counter WHERE id=1").fetchone()[0]
+            # В старых наборах такие имена могли ввести вручную.
+            while True:
+                number += 1
+                series = f"Предмет {number:03d}"
+                if not db.execute("SELECT 1 FROM photos WHERE series=? LIMIT 1", (series,)).fetchone():
+                    break
+            db.execute("UPDATE capture_counter SET number=? WHERE id=1", (number,))
+        return {"number": number, "series": series, "category": None, "shots": 0}
+
     def configure(self, enabled):
         if not isinstance(enabled, bool):
             raise ValueError("Нужно включить или выключить сбор")

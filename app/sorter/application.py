@@ -58,6 +58,7 @@ class UmkaApplication:
         self.camera = None
         self.mode_lock = threading.Lock()
         self.manual = False
+        self.capture_item = None
         self.last_sorted = None
         self.preview = FramePreview()
         self.crop = CropArea(config)
@@ -121,6 +122,7 @@ class UmkaApplication:
                 ("POST", "/api/models"): self._select_model,
                 ("GET", "/api/capture"): self._capture_options,
                 ("POST", "/api/capture/mode"): self._capture_mode,
+                ("POST", "/api/capture/next"): self._next_item,
                 ("POST", "/api/capture"): self._take_photo,
                 ("GET", "/api/crop"): lambda _body: (200, self.crop.snapshot()),
                 ("POST", "/api/crop"): lambda body: (200, self.crop.save(body)),
@@ -149,7 +151,9 @@ class UmkaApplication:
             return 200, self.models.snapshot()
 
     def _capture_options(self, _body):
-        return 200, {"active": self.manual, "destinations": [
+        with self.mode_lock:
+            active, item = self.manual, self.capture_item
+        return 200, {"active": active, "item": item, "destinations": [
             {"id": "local", "name": "Память устройства"},
             *({"id": key, "name": str(path)} for key, (path, _) in usb_volumes().items())
         ]}
@@ -161,10 +165,21 @@ class UmkaApplication:
         with self.mode_lock:
             if active and (self.camera is None or self.controller.state == self.controller.SORTING):
                 return 409, {"error": "Дождитесь готовности камеры и завершения сброса"}
+            if active != self.manual:
+                self.capture_item = self.review.next_item() if active else None
             self.manual = active
             self.controller.discard_candidate()
             self.state.update(manualCapture=active, controllerState=self.controller.state)
-        return 200, {"active": active}
+            return 200, {"active": active, "item": self.capture_item}
+
+    def _next_item(self, body):
+        with self.mode_lock:
+            if not self.manual:
+                return 409, {"error": "Включите ручной сбор"}
+            if body.get("number") != self.capture_item["number"]:
+                return 409, {"error": "Серия уже изменилась. Обновите страницу"}
+            self.capture_item = self.review.next_item()
+            return 200, self.capture_item
 
     def _take_photo(self, body):
         category = body.get("category", "unlabelled")
@@ -173,11 +188,21 @@ class UmkaApplication:
         with self.mode_lock:
             if not self.manual:
                 return 409, {"error": "Включите ручной сбор"}
-            frame = self.camera.fresh_frame()
             if body.get("classification"):
-                cropped, _ = self.crop.apply(frame)
-                key = self.review.add(cropped, category, {}, series=body.get("series", ""))
-                return 201, {"filename": key + ".jpg"}
+                item = self.capture_item
+                if body.get("number", item["number"]) != item["number"]:
+                    return 409, {"error": "Серия уже изменилась. Обновите страницу"}
+                series = body.get("series", "")
+                if not isinstance(series, str):
+                    raise ValueError("Проверьте название серии")
+                series = series.strip() or item["series"]
+                if item["shots"] and (category != item["category"] or series != item["series"]):
+                    return 409, {"error": "Для смены серии или категории нажмите «Следующий предмет»"}
+                cropped, _ = self.crop.apply(self.camera.fresh_frame())
+                key = self.review.add(cropped, category, {}, series=series)
+                self.capture_item = dict(item, series=series, category=category, shots=item["shots"] + 1)
+                return 201, {"filename": key + ".jpg", "item": self.capture_item}
+            frame = self.camera.fresh_frame()
             name = self.dataset.record_manual(frame, body["destination"], category)
             return 201, {"filename": name}
 

@@ -56,18 +56,36 @@ function showModel(data) {
     : "Модель загружается");
 }
 
-el("format").onchange = () => {
+function renderFormat() {
   const cls = el("format").value === "cls";
   el("detector-inputs").hidden = cls;
   el("classifier-inputs").hidden = !cls;
   el("capture").disabled = !cls && !el("destination").value;
+}
+el("format").onchange = () => {
+  el("photo-status").textContent = "";
+  renderFormat();
 };
 
-function showMode(active) {
+let itemNumber;
+function showItem(item) {
+  itemNumber = item.number;
+  el("series").value = item.series;
+  if (item.category) el("cls-category").value = item.category;
+  el("series").readOnly = el("cls-category").disabled = item.shots > 0;
+  el("photo-status").textContent = item.shots
+    ? `${item.series} · ${labels[item.category]} · Сохранено на проверку: ${item.shots}`
+    : "";
+}
+
+function showMode({active, item}) {
   el("start").hidden = active;
   el("capture-controls").hidden = !active;
   el("review").hidden = active;
-  if (active) el("view").src = "/api/camera.mjpg";
+  if (active) {
+    showItem(item);
+    el("view").src = "/api/camera.mjpg";
+  }
   else el("view").removeAttribute("src");
 }
 
@@ -77,18 +95,23 @@ async function destinations() {
   const previous = select.value;
   options(select, data.destinations);
   if (previous) select.value = previous;
-  if (!select.value) el("photo-status").textContent = "Выберите доступный носитель";
-  el("format").onchange();
+  if (!select.value && el("format").value === "detect") el("photo-status").textContent = "Выберите доступный носитель";
+  renderFormat();
   return data;
 }
 
 function action(id, status, callback) {
   const button = el(id);
   button.onclick = async () => {
+    const capture = status === "photo-status";
+    if (capture) el("capture-controls").disabled = el("finish").disabled = true;
     button.disabled = true;
     try { await callback(); }
     catch (error) { el(status).textContent = error.message; }
-    finally { button.disabled = false; }
+    finally {
+      button.disabled = false;
+      if (capture) el("capture-controls").disabled = el("finish").disabled = false;
+    }
   };
 }
 
@@ -109,7 +132,7 @@ action("apply", "model-status", () => applyModel(false));
 action("rollback", "model-status", () => applyModel(true));
 action("start", "photo-status", async () => {
   const data = await request("/api/capture/mode", {active: true});
-  showMode(data.active);
+  showMode(data);
   await destinations();
 });
 action("finish", captureVisible ? "photo-status" : "model-status", async () => {
@@ -117,12 +140,15 @@ action("finish", captureVisible ? "photo-status" : "model-status", async () => {
   location.assign("/" + location.search);
 });
 action("refresh", "photo-status", destinations);
+action("next-item", "photo-status", async () => {
+  showItem(await request("/api/capture/next", {number: itemNumber}));
+});
 el("destination").onchange = () => { el("capture").disabled = !el("destination").value; };
 action("capture", "photo-status", async () => {
   if (el("format").value === "cls") {
     const saved = await request("/api/capture", {classification: true, category: el("cls-category").value,
-      series: el("series").value});
-    el("photo-status").textContent = "На проверке · " + saved.filename;
+      number: itemNumber, series: el("series").value});
+    showItem(saved.item);
     return;
   }
   const result = await request("/api/capture", {
@@ -135,5 +161,7 @@ if (modelsVisible) {
   request("/api/models").then(showModel).catch(error => { el("model-status").textContent = error.message; });
 }
 if (captureVisible) {
-  destinations().then(data => showMode(data.active)).catch(error => { el("photo-status").textContent = error.message; });
+  el("start").disabled = true;
+  destinations().then(showMode).catch(error => { el("photo-status").textContent = error.message; })
+    .finally(() => { el("start").disabled = false; });
 }

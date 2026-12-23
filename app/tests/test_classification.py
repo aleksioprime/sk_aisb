@@ -148,6 +148,34 @@ class ClassificationTests(unittest.TestCase):
         self.store.configure(True)
         self.assertTrue(ReviewStore(self.store.path).enabled)
 
+    def test_manual_item_views_next_and_resume(self):
+        app = self.app
+        app.camera = Mock()
+        app.camera.fresh_frame.return_value = self.frame
+        self.assertEqual(app._next_item({"number": 1})[0], 409)
+        first = app._capture_mode({"active": True})[1]["item"]
+        self.assertEqual(first["series"], "Предмет 001")
+        body = {"classification": True, "category": "paper", "number": first["number"]}
+        for shots in (1, 2):
+            saved = app._take_photo(body)[1]["item"]
+            self.assertEqual(saved, dict(first, category="paper", shots=shots))
+        self.assertEqual(app._capture_options({})[1]["item"], saved)
+        self.assertEqual(app._capture_mode({"active": True})[1]["item"], saved)
+        self.assertEqual(app._take_photo(dict(body, category="hand"))[0], 409)
+        self.assertEqual(app._next_item(body)[1]["series"], "Предмет 002")
+        self.assertEqual(app._next_item(body)[0], 409)
+        self.assertEqual(app._take_photo(body)[0], 409)
+        self.assertEqual(app.camera.fresh_frame.call_count, 2)
+        app._take_photo(dict(body, number=2, category="plastic", series=" "))
+        self.assertCountEqual([row["series"] for row in self.store.page({"filter": "manual"})["items"]],
+                              ["Предмет 001", "Предмет 001", "Предмет 002"])
+        self.assertIsNone(app._capture_mode({"active": False})[1]["item"])
+        self.assertFalse(app.manual)
+        self.store.add(self.frame, "paper", {}, series="Предмет 003")
+        app.review = ReviewStore(self.store.path)
+        self.assertEqual(app._capture_mode({"active": True})[1]["item"]["series"], "Предмет 004")
+        self.assertFalse(app.review.enabled)
+
     def test_grouped_split(self):
         for label in LABELS:
             for n in (1, 1, 2, 3):

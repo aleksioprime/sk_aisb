@@ -38,13 +38,13 @@
       <h2>Ручной сбор датасета</h2>
       <p><a class="nav" id="review" href="/review.html">Снимки и дообучение</a></p>
       <button id="start" class="primary">Приостановить сортировку и начать сбор</button>
-      <div id="capture-controls" hidden>
+      <fieldset id="capture-controls" hidden>
         <p>Сортировка приостановлена. Положите предмет на площадку.</p>
         <img id="view" alt="Камера площадки">
         <label for="format">Назначение</label>
-        <select id="format"><option value="cls">Классификатор · на проверку</option>
-          <option value="detect" selected>Детектор · для разметки рамок</option></select>
-        <div id="detector-inputs"><label for="destination">Сохранять в</label>
+        <select id="format"><option value="cls" selected>Классификатор · на проверку</option>
+          <option value="detect">Детектор · для разметки рамок</option></select>
+        <div id="detector-inputs" hidden><label for="destination">Сохранять в</label>
         <div class="actions"><select id="destination"></select><button id="refresh">Обновить носители</button></div>
         <label for="category">Категория снимка</label>
         <select id="category">
@@ -54,15 +54,18 @@
           <option value="background">Пустая площадка</option>
         </select>
         </div>
-        <div id="classifier-inputs" hidden>
+        <div id="classifier-inputs">
           <label for="cls-category">Категория снимка</label>
           <select id="cls-category"></select>
           <label for="series">Серия одного предмета</label>
-          <input id="series" maxlength="80" placeholder="Например, бутылка 12">
-          <p class="hint">Снимки сохраняются в памяти платы. Укажите одну серию для всех ракурсов предмета.</p>
+          <div class="actions">
+            <input id="series" maxlength="80" autocomplete="off" placeholder="Автоматически">
+            <button id="next-item">Следующий предмет</button>
+          </div>
+          <p class="hint">Сохраните все ракурсы в одной серии. При замене предмета нажмите «Следующий предмет».</p>
         </div>
         <button id="capture" class="primary">Сохранить снимок</button>
-      </div>
+      </fieldset>
       <p id="photo-status" role="status"></p>
     </section>
   </main>
